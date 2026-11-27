@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { decks } from "@/db/schema";
 import type { ActionResult } from "@/lib/action-result";
+import { requireUserId } from "@/lib/auth/session";
 import { isUniqueViolation } from "@/lib/db-errors";
 import { normalizeKey } from "@/lib/duplicates";
 import { isUuid } from "@/lib/ids";
@@ -36,12 +37,19 @@ export async function createDeck(formData: FormData): Promise<ActionResult> {
   const name = readName(formData);
   if (!name) return { ok: false, error: "Tên deck không được để trống." };
 
+  let userId: string;
+  try {
+    userId = await requireUserId();
+  } catch {
+    return { ok: false, error: "Chưa đăng nhập." };
+  }
+
   try {
     if (await deckNameExists(name)) {
       return { ok: false, error: duplicateNameError(name) };
     }
 
-    await db.insert(decks).values({ name });
+    await db.insert(decks).values({ userId, name });
     revalidatePath("/");
     return { ok: true };
   } catch (error) {

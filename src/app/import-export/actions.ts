@@ -9,6 +9,7 @@ import {
 } from "exceljs";
 import { db } from "@/db";
 import { cards, decks } from "@/db/schema";
+import { requireUserId } from "@/lib/auth/session";
 import { isUniqueViolation } from "@/lib/db-errors";
 import { findDuplicates, normalizeKey } from "@/lib/duplicates";
 
@@ -471,6 +472,13 @@ async function saveImportedDecks(
     0,
   );
 
+  let userId: string;
+  try {
+    userId = await requireUserId();
+  } catch {
+    return { ok: false, error: "Chưa đăng nhập." };
+  }
+
   try {
     const existingDecks = await db.select({ name: decks.name }).from(decks);
     const issues = collectDuplicateIssues(
@@ -485,7 +493,7 @@ async function saveImportedDecks(
       for (const deck of importedDecks) {
         const [created] = await tx
           .insert(decks)
-          .values({ name: deck.name })
+          .values({ userId, name: deck.name })
           .returning({ id: decks.id });
 
         if (deck.cards.length > 0) {

@@ -3,6 +3,7 @@ import {
   index,
   integer,
   pgTable,
+  primaryKey,
   real,
   smallint,
   text,
@@ -11,15 +12,35 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+export const users = pgTable(
+  "users",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    email: text("email").notNull(),
+    passwordHash: text("password_hash").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("users_email_normalized_idx").on(
+      sql`lower(btrim(${table.email}))`,
+    ),
+  ],
+);
+
 export const decks = pgTable(
   "decks",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [
-    uniqueIndex("decks_name_normalized_idx").on(
+    index("decks_user_id_idx").on(table.userId),
+    uniqueIndex("decks_user_name_normalized_idx").on(
+      table.userId,
       sql`lower(btrim(${table.name}))`,
     ),
   ],
@@ -64,4 +85,14 @@ export const reviewLogs = pgTable(
     reviewedAt: timestamp("reviewed_at").defaultNow().notNull(),
   },
   (table) => [index("review_logs_reviewed_at_idx").on(table.reviewedAt)],
+);
+
+export const rateLimits = pgTable(
+  "rate_limits",
+  {
+    key: text("key").notNull(),
+    windowStart: timestamp("window_start").notNull(),
+    count: integer("count").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.key, table.windowStart] })],
 );

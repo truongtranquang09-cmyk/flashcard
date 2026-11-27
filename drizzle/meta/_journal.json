@@ -15,6 +15,13 @@
       "when": 1792466778956,
       "tag": "0001_bent_hardball",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795706082569,
+      "tag": "0002_bright_living_lightning",
+      "breakpoints": true
     }
   ]
 }
