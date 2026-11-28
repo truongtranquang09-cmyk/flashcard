@@ -472,12 +472,7 @@ async function saveImportedDecks(
     0,
   );
 
-  let userId: string;
-  try {
-    userId = await requireUserId();
-  } catch {
-    return { ok: false, error: "Chưa đăng nhập." };
-  }
+  const userId = await requireUserId();
 
   try {
     const existingDecks = await db.select({ name: decks.name }).from(decks);

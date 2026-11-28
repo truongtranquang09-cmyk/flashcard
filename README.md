@@ -26,18 +26,20 @@ Tích hợp AI: Google Gemini API để tạo nội dung thẻ. Dự án đượ
 ```bash
 npm install
 cp .env.example .env
+openssl rand -base64 32
 docker compose up -d
 npm run db:migrate
 npm run dev
 ```
 
-Mở http://localhost:3000.
+Dán kết quả lệnh `openssl` vào `AUTH_SECRET` trong `.env`, sau đó mở http://localhost:3000 và đăng ký tài khoản.
 
 ## Biến môi trường
 
 | Biến | Ý nghĩa |
 |---|---|
 | `DATABASE_URL` | Chuỗi kết nối PostgreSQL |
+| `AUTH_SECRET` | Khóa ký phiên đăng nhập, tạo bằng `openssl rand -base64 32` |
 | `GEMINI_API_KEY` | Key lấy tại https://aistudio.google.com/apikey |
 | `GEMINI_MODEL` | Tên model Gemini, đổi tại đây nếu model hết hạn mức miễn phí hoặc bị đổi tên. Xem danh sách tại https://ai.google.dev/gemini-api/docs/pricing |
 
@@ -51,7 +53,7 @@ npm run db:studio
 
 ## Hiện trạng
 
-Phiên bản hiện tại dành cho một người dùng và chưa có đăng nhập, nên chỉ dùng cá nhân trên máy mình, không public URL.
+Phiên bản hiện tại có đăng ký, đăng nhập bằng email và mật khẩu. Dữ liệu của mỗi người dùng đang được tách theo tài khoản.
 
 ## Định hướng phát triển
 

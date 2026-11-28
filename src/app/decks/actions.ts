@@ -37,12 +37,7 @@ export async function createDeck(formData: FormData): Promise<ActionResult> {
   const name = readName(formData);
   if (!name) return { ok: false, error: "Tên deck không được để trống." };
 
-  let userId: string;
-  try {
-    userId = await requireUserId();
-  } catch {
-    return { ok: false, error: "Chưa đăng nhập." };
-  }
+  const userId = await requireUserId();
 
   try {
     if (await deckNameExists(name)) {

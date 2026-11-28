@@ -1,34 +1,20 @@
-"use client";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { users } from "@/db/schema";
+import { getSessionUserId } from "@/lib/auth/session";
+import { SiteHeaderContent } from "./SiteHeaderContent";
 
-import Link from "next/link";
-import { usePathname } from "next/navigation";
+export async function SiteHeader() {
+  const userId = await getSessionUserId();
 
-export function SiteHeader() {
-  const pathname = usePathname();
+  let email: string | null = null;
+  if (userId) {
+    const [user] = await db
+      .select({ email: users.email })
+      .from(users)
+      .where(eq(users.id, userId));
+    email = user?.email ?? null;
+  }
 
-  if (/^\/decks\/[^/]+\/study(?:\/|$)/.test(pathname)) return null;
-
-  return (
-    <header className="border-b border-slate-200 bg-white">
-      <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3">
-        <Link
-          href="/"
-          className="font-jp text-base font-semibold text-slate-800 hover:text-indigo-600"
-        >
-          Flashcard 日本語
-        </Link>
-        <nav className="flex items-center gap-4 text-sm text-slate-600">
-          <Link href="/" className="hover:text-indigo-600">
-            Trang chủ
-          </Link>
-          <Link href="/stats" className="hover:text-indigo-600">
-            Thống kê
-          </Link>
-          <Link href="/import-export" className="hover:text-indigo-600">
-            Import/Export
-          </Link>
-        </nav>
-      </div>
-    </header>
-  );
+  return <SiteHeaderContent email={email} />;
 }
