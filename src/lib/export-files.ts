@@ -1,6 +1,6 @@
 import "server-only";
 
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { Workbook } from "exceljs";
 import JSZip from "jszip";
 import { db } from "@/db";
@@ -51,6 +51,7 @@ export function sanitizeSheetName(name: string): string {
 }
 
 export async function loadExportDecks(
+  userId: string,
   deckId: string | null,
 ): Promise<ExportDeck[] | null> {
   const cardFields = {
@@ -67,14 +68,14 @@ export async function loadExportDecks(
     const [deck] = await db
       .select({ id: decks.id, name: decks.name })
       .from(decks)
-      .where(eq(decks.id, deckId));
+      .where(and(eq(decks.id, deckId), eq(decks.userId, userId)));
 
     if (!deck) return null;
 
     const deckCards = await db
       .select(cardFields)
       .from(cards)
-      .where(eq(cards.deckId, deckId))
+      .where(eq(cards.deckId, deck.id))
       .orderBy(asc(cards.createdAt), asc(cards.id));
 
     return [{ name: deck.name, cards: deckCards }];
@@ -83,11 +84,14 @@ export async function loadExportDecks(
   const deckRows = await db
     .select({ id: decks.id, name: decks.name })
     .from(decks)
+    .where(eq(decks.userId, userId))
     .orderBy(asc(decks.createdAt), asc(decks.id));
 
   const cardRows = await db
     .select({ deckId: cards.deckId, ...cardFields })
     .from(cards)
+    .innerJoin(decks, eq(cards.deckId, decks.id))
+    .where(eq(decks.userId, userId))
     .orderBy(asc(cards.createdAt), asc(cards.id));
 
   const cardsByDeck = new Map<string, ExportCard[]>();

@@ -9,6 +9,7 @@ import { requireUserId } from "@/lib/auth/session";
 import { isUniqueViolation } from "@/lib/db-errors";
 import { normalizeKey } from "@/lib/duplicates";
 import { isUuid } from "@/lib/ids";
+import { findOwnedDeck } from "@/lib/queries";
 
 function readName(formData: FormData): string {
   const value = formData.get("name");
@@ -20,10 +21,14 @@ function duplicateNameError(name: string): string {
 }
 
 async function deckNameExists(
+  userId: string,
   name: string,
   excludeId?: string,
 ): Promise<boolean> {
-  const conditions = [sql`lower(btrim(${decks.name})) = ${normalizeKey(name)}`];
+  const conditions = [
+    eq(decks.userId, userId),
+    sql`lower(btrim(${decks.name})) = ${normalizeKey(name)}`,
+  ];
   if (excludeId) conditions.push(sql`${decks.id} <> ${excludeId}`);
 
   const [existing] = await db
@@ -40,7 +45,7 @@ export async function createDeck(formData: FormData): Promise<ActionResult> {
   const userId = await requireUserId();
 
   try {
-    if (await deckNameExists(name)) {
+    if (await deckNameExists(userId, name)) {
       return { ok: false, error: duplicateNameError(name) };
     }
 
@@ -62,18 +67,20 @@ export async function updateDeck(formData: FormData): Promise<ActionResult> {
   if (!isUuid(id)) return { ok: false, error: "Deck không tồn tại." };
   if (!name) return { ok: false, error: "Tên deck không được để trống." };
 
+  const userId = await requireUserId();
+
   try {
-    const [existing] = await db
-      .select({ id: decks.id })
-      .from(decks)
-      .where(eq(decks.id, id));
+    const existing = await findOwnedDeck(userId, id);
     if (!existing) return { ok: false, error: "Deck không tồn tại." };
 
-    if (await deckNameExists(name, id)) {
+    if (await deckNameExists(userId, name, id)) {
       return { ok: false, error: duplicateNameError(name) };
     }
 
-    await db.update(decks).set({ name }).where(eq(decks.id, id));
+    await db
+      .update(decks)
+      .set({ name })
+      .where(and(eq(decks.id, id), eq(decks.userId, userId)));
     revalidatePath("/");
     revalidatePath(`/decks/${id}`);
     return { ok: true };
@@ -88,14 +95,15 @@ export async function updateDeck(formData: FormData): Promise<ActionResult> {
 export async function deleteDeck(id: string): Promise<ActionResult> {
   if (!isUuid(id)) return { ok: false, error: "Deck không tồn tại." };
 
+  const userId = await requireUserId();
+
   try {
-    const [existing] = await db
-      .select({ id: decks.id })
-      .from(decks)
-      .where(eq(decks.id, id));
+    const existing = await findOwnedDeck(userId, id);
     if (!existing) return { ok: false, error: "Deck không tồn tại." };
 
-    await db.delete(decks).where(eq(decks.id, id));
+    await db
+      .delete(decks)
+      .where(and(eq(decks.id, id), eq(decks.userId, userId)));
     revalidatePath("/");
     return { ok: true };
   } catch {

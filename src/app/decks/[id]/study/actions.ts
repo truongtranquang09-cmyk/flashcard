@@ -1,10 +1,11 @@
 "use server";
 
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { cards, reviewLogs } from "@/db/schema";
+import { cards, decks, reviewLogs } from "@/db/schema";
 import type { ActionResult } from "@/lib/action-result";
+import { requireUserId } from "@/lib/auth/session";
 import { isUuid } from "@/lib/ids";
 import { calculateNextReview } from "@/lib/sm2";
 
@@ -17,6 +18,8 @@ export async function submitReview(
     return { ok: false, error: "Mức đánh giá không hợp lệ." };
   }
 
+  const userId = await requireUserId();
+
   try {
     const deckId = await db.transaction(async (tx) => {
       const [card] = await tx
@@ -27,7 +30,8 @@ export async function submitReview(
           repetitions: cards.repetitions,
         })
         .from(cards)
-        .where(eq(cards.id, cardId));
+        .innerJoin(decks, eq(cards.deckId, decks.id))
+        .where(and(eq(cards.id, cardId), eq(decks.userId, userId)));
 
       if (!card) return null;
 

@@ -5,8 +5,9 @@ import { Suspense } from "react";
 import { StudySession } from "@/app/decks/[id]/study/StudySession";
 import { buttonClass } from "@/components/Button";
 import { db } from "@/db";
-import { cards, decks } from "@/db/schema";
-import { isUuid } from "@/lib/ids";
+import { cards } from "@/db/schema";
+import { requireUserId } from "@/lib/auth/session";
+import { findOwnedDeck } from "@/lib/queries";
 import { shuffle } from "@/lib/shuffle";
 
 type StudyPageProps = {
@@ -25,16 +26,12 @@ export default function StudyPage({ params, searchParams }: StudyPageProps) {
 async function StudyContent({ params, searchParams }: StudyPageProps) {
   await connection();
 
+  const userId = await requireUserId();
   const { id } = await params;
   const { session } = await searchParams;
   const now = new Date();
 
-  if (!isUuid(id)) return <StudyNotice />;
-
-  const [deck] = await db
-    .select({ id: decks.id })
-    .from(decks)
-    .where(eq(decks.id, id));
+  const deck = await findOwnedDeck(userId, id);
 
   if (!deck) {
     return (
@@ -59,7 +56,7 @@ async function StudyContent({ params, searchParams }: StudyPageProps) {
       repetitions: cards.repetitions,
     })
     .from(cards)
-    .where(and(eq(cards.deckId, id), lte(cards.dueAt, now)))
+    .where(and(eq(cards.deckId, deck.id), lte(cards.dueAt, now)))
     .orderBy(asc(cards.dueAt), asc(cards.id));
 
   return (

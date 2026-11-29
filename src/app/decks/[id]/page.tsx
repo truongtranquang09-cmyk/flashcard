@@ -8,8 +8,9 @@ import { DeleteButton } from "@/components/DeleteButton";
 import { SpeakButton } from "@/components/SpeakButton";
 import { StudyButton } from "@/components/StudyButton";
 import { db } from "@/db";
-import { cards, decks } from "@/db/schema";
-import { isUuid } from "@/lib/ids";
+import { cards } from "@/db/schema";
+import { requireUserId } from "@/lib/auth/session";
+import { findOwnedDeck } from "@/lib/queries";
 
 const PAGE_SIZE = 50;
 
@@ -27,40 +28,36 @@ export default function DeckPage({ params, searchParams }: DeckPageProps) {
 }
 
 async function DeckContent({ params, searchParams }: DeckPageProps) {
+  const userId = await requireUserId();
   const { id } = await params;
   const { page: pageParam, q: qParam } = await searchParams;
 
-  if (!isUuid(id)) return <DeckNotFound />;
-
-  const [deck] = await db
-    .select({ id: decks.id, name: decks.name })
-    .from(decks)
-    .where(eq(decks.id, id));
+  const deck = await findOwnedDeck(userId, id);
 
   if (!deck) return <DeckNotFound />;
 
   const [{ total: deckCardCount }] = await db
     .select({ total: count() })
     .from(cards)
-    .where(eq(cards.deckId, id));
+    .where(eq(cards.deckId, deck.id));
 
   const [{ total: dueCount }] = await db
     .select({ total: count() })
     .from(cards)
-    .where(and(eq(cards.deckId, id), lte(cards.dueAt, new Date())));
+    .where(and(eq(cards.deckId, deck.id), lte(cards.dueAt, new Date())));
 
   const q = (qParam ?? "").trim();
   const pattern = `%${q}%`;
   const whereClause = q
     ? and(
-        eq(cards.deckId, id),
+        eq(cards.deckId, deck.id),
         or(
           ilike(cards.front, pattern),
           ilike(cards.reading, pattern),
           ilike(cards.back, pattern),
         ),
       )
-    : eq(cards.deckId, id);
+    : eq(cards.deckId, deck.id);
 
   const [{ total }] = await db
     .select({ total: count() })

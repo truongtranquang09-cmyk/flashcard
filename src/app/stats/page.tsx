@@ -1,9 +1,10 @@
-import { count, sql } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { db } from "@/db";
-import { cards, reviewLogs } from "@/db/schema";
+import { cards, decks, reviewLogs } from "@/db/schema";
+import { requireUserId } from "@/lib/auth/session";
 
 export const metadata: Metadata = {
   title: "Thống kê",
@@ -19,6 +20,7 @@ export default function StatsPage() {
 
 async function StatsContent() {
   await connection();
+  const userId = await requireUserId();
 
   const [cardStats] = await db
     .select({
@@ -31,12 +33,21 @@ async function StatsContent() {
         Number,
       ),
     })
-    .from(cards);
+    .from(cards)
+    .innerJoin(decks, eq(cards.deckId, decks.id))
+    .where(eq(decks.userId, userId));
 
   const [reviewStats] = await db
     .select({ total: count() })
     .from(reviewLogs)
-    .where(sql`${reviewLogs.reviewedAt} >= now() - interval '24 hours'`);
+    .innerJoin(cards, eq(reviewLogs.cardId, cards.id))
+    .innerJoin(decks, eq(cards.deckId, decks.id))
+    .where(
+      and(
+        eq(decks.userId, userId),
+        sql`${reviewLogs.reviewedAt} >= now() - interval '24 hours'`,
+      ),
+    );
 
   const items = [
     {

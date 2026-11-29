@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import { getSessionUserId } from "@/lib/auth/session";
 import {
   createDeckWorkbook,
   createZip,
@@ -16,8 +17,13 @@ import {
 export async function GET(request: Request) {
   await connection();
 
+  const userId = await getSessionUserId();
+  if (!userId) {
+    return new Response("Bạn cần đăng nhập để tải dữ liệu.", { status: 401 });
+  }
+
   const deckId = new URL(request.url).searchParams.get("deckId");
-  const decks = await loadExportDecks(deckId);
+  const decks = await loadExportDecks(userId, deckId);
 
   if (!decks) {
     return new Response("Deck không tồn tại.", { status: 404 });

@@ -1,5 +1,6 @@
 "use server";
 
+import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import {
   Workbook,
@@ -475,7 +476,10 @@ async function saveImportedDecks(
   const userId = await requireUserId();
 
   try {
-    const existingDecks = await db.select({ name: decks.name }).from(decks);
+    const existingDecks = await db
+      .select({ name: decks.name })
+      .from(decks)
+      .where(eq(decks.userId, userId));
     const issues = collectDuplicateIssues(
       importedDecks,
       existingDecks.map((deck) => deck.name),

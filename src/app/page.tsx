@@ -8,6 +8,7 @@ import { DeleteButton } from "@/components/DeleteButton";
 import { StudyButton } from "@/components/StudyButton";
 import { db } from "@/db";
 import { cards, decks } from "@/db/schema";
+import { requireUserId } from "@/lib/auth/session";
 
 export default function HomePage() {
   return (
@@ -18,6 +19,8 @@ export default function HomePage() {
 }
 
 async function DeckList() {
+  const userId = await requireUserId();
+
   const deckRows = await db
     .select({
       id: decks.id,
@@ -29,6 +32,7 @@ async function DeckList() {
     })
     .from(decks)
     .leftJoin(cards, eq(cards.deckId, decks.id))
+    .where(eq(decks.userId, userId))
     .groupBy(decks.id)
     .orderBy(desc(decks.createdAt));
 

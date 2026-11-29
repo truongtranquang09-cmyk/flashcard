@@ -3,12 +3,14 @@
 import { and, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { cards, decks } from "@/db/schema";
+import { cards } from "@/db/schema";
 import type { ActionResult } from "@/lib/action-result";
 import { generateCard, type GeneratedCard } from "@/lib/ai";
+import { requireUserId } from "@/lib/auth/session";
 import { isUniqueViolation } from "@/lib/db-errors";
 import { normalizeKey } from "@/lib/duplicates";
 import { isUuid } from "@/lib/ids";
+import { findOwnedCard, findOwnedDeck } from "@/lib/queries";
 
 export type GenerateCardActionResult =
   | { ok: true; card: GeneratedCard }
@@ -65,19 +67,18 @@ export async function createCard(formData: FormData): Promise<ActionResult> {
     return { ok: false, error: "Mặt trước và nghĩa không được để trống." };
   }
 
-  try {
-    const [existing] = await db
-      .select({ id: decks.id })
-      .from(decks)
-      .where(eq(decks.id, deckId));
-    if (!existing) return { ok: false, error: "Deck không tồn tại." };
+  const userId = await requireUserId();
 
-    if (await frontExistsInDeck(deckId, front)) {
+  try {
+    const deck = await findOwnedDeck(userId, deckId);
+    if (!deck) return { ok: false, error: "Deck không tồn tại." };
+
+    if (await frontExistsInDeck(deck.id, front)) {
       return { ok: false, error: duplicateFrontError(front) };
     }
 
     await db.insert(cards).values({
-      deckId,
+      deckId: deck.id,
       front,
       back,
       reading: readOptionalText(formData, "reading"),
@@ -85,7 +86,7 @@ export async function createCard(formData: FormData): Promise<ActionResult> {
       exampleVi: readOptionalText(formData, "exampleVi"),
     });
 
-    revalidatePath(`/decks/${deckId}`);
+    revalidatePath(`/decks/${deck.id}`);
     revalidatePath("/");
     return { ok: true };
   } catch (error) {
@@ -106,11 +107,10 @@ export async function updateCard(formData: FormData): Promise<ActionResult> {
     return { ok: false, error: "Mặt trước và nghĩa không được để trống." };
   }
 
+  const userId = await requireUserId();
+
   try {
-    const [existing] = await db
-      .select({ id: cards.id, deckId: cards.deckId })
-      .from(cards)
-      .where(eq(cards.id, id));
+    const existing = await findOwnedCard(userId, id);
     if (!existing) return { ok: false, error: "Thẻ không tồn tại." };
 
     if (await frontExistsInDeck(existing.deckId, front, id)) {
@@ -126,7 +126,7 @@ export async function updateCard(formData: FormData): Promise<ActionResult> {
         example: readOptionalText(formData, "example"),
         exampleVi: readOptionalText(formData, "exampleVi"),
       })
-      .where(eq(cards.id, id));
+      .where(eq(cards.id, existing.id));
 
     revalidatePath(`/decks/${existing.deckId}`);
     return { ok: true };
@@ -141,14 +141,13 @@ export async function updateCard(formData: FormData): Promise<ActionResult> {
 export async function deleteCard(id: string): Promise<ActionResult> {
   if (!isUuid(id)) return { ok: false, error: "Thẻ không tồn tại." };
 
+  const userId = await requireUserId();
+
   try {
-    const [existing] = await db
-      .select({ id: cards.id, deckId: cards.deckId })
-      .from(cards)
-      .where(eq(cards.id, id));
+    const existing = await findOwnedCard(userId, id);
     if (!existing) return { ok: false, error: "Thẻ không tồn tại." };
 
-    await db.delete(cards).where(eq(cards.id, id));
+    await db.delete(cards).where(eq(cards.id, existing.id));
     revalidatePath(`/decks/${existing.deckId}`);
     revalidatePath("/");
     return { ok: true };
