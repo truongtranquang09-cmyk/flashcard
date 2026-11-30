@@ -15,6 +15,7 @@ const client =
   globalForDb.pgClient ??
   postgres(connectionString, {
     max: 1,
+    prepare: process.env.NODE_ENV !== "production",
   });
 
 if (process.env.NODE_ENV !== "production") {
