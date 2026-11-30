@@ -2,6 +2,10 @@
 
 Web flashcard học từ vựng tiếng Nhật, tập trung vào kính ngữ và từ vựng công sở, dành cho nhiều người dùng có tài khoản riêng. Ứng dụng chạy công khai trên Vercel với cơ sở dữ liệu Neon.
 
+**Demo:** https://flashcard-swart-omega.vercel.app
+
+Demo chạy trên gói miễn phí nên lần mở đầu có thể chậm vài giây. Hãy đăng ký bằng một email bất kỳ để dùng thử. Hiện chưa có chức năng quên mật khẩu, và không nên dùng mật khẩu bạn đang dùng ở nơi khác.
+
 ## Tính năng
 
 - Đăng ký, đăng nhập bằng email và mật khẩu; dữ liệu của mỗi người được tách riêng
@@ -19,24 +23,24 @@ Dự án được xây dựng với sự hỗ trợ của Claude Code (Anthropic
 
 ## Ảnh chụp màn hình
 
+![Đăng nhập](screenshots/login.png)
+
 ![Trang chủ](screenshots/home.png)
 
 ![Trang học](screenshots/study.png)
-
-Ảnh trang đăng nhập sẽ được bổ sung sau.
 
 ## Chạy local
 
 ```bash
 npm install
 cp .env.example .env
-openssl rand -base64 32
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 docker compose up -d
 npm run db:migrate
 npm run dev
 ```
 
-Dán kết quả lệnh `openssl` vào `AUTH_SECRET` trong `.env`, sau đó mở http://localhost:3000 và đăng ký tài khoản. Local dùng PostgreSQL trong Docker, không cần đặt `DATABASE_URL_UNPOOLED` vì `DATABASE_URL` đã là kết nối trực tiếp.
+Dán kết quả lệnh `node` vào `AUTH_SECRET` trong `.env`, sau đó mở http://localhost:3000 và đăng ký tài khoản. Local dùng PostgreSQL trong Docker, không cần đặt `DATABASE_URL_UNPOOLED` vì `DATABASE_URL` đã là kết nối trực tiếp.
 
 ## Biến môi trường
 
@@ -44,60 +48,13 @@ Dán kết quả lệnh `openssl` vào `AUTH_SECRET` trong `.env`, sau đó mở
 |---|---|
 | `DATABASE_URL` | Chuỗi kết nối PostgreSQL cho ứng dụng. Trên Neon dùng chuỗi pooled (có `-pooler` trong hostname) |
 | `DATABASE_URL_UNPOOLED` | Chuỗi kết nối trực tiếp, chỉ dùng cho migration trên Neon. Để trống ở local |
-| `AUTH_SECRET` | Khóa ký phiên đăng nhập, tạo bằng `openssl rand -base64 32` |
+| `AUTH_SECRET` | Khóa ký phiên đăng nhập, tạo bằng lệnh `node` ở mục Chạy local |
 | `GEMINI_API_KEY` | Key lấy tại https://aistudio.google.com/apikey, chỉ dùng ở server |
 | `GEMINI_MODEL` | Tên model Gemini, mặc định `gemini-3.8-flash`. Xem danh sách và giá tại https://ai.google.dev/gemini-api/docs/pricing |
 
 Không biến nào trong số này được đọc ở phía client. `GEMINI_API_KEY`, `AUTH_SECRET` và `DATABASE_URL` chỉ tồn tại trong mã chạy trên server.
 
-## Triển khai lên Vercel + Neon
-
-### 1. Tạo project Neon
-
-1. Đăng ký tại https://neon.com và tạo một project, chọn region gần người dùng (ví dụ Singapore, `aws-ap-southeast-1`).
-2. Trong mục Connection Details, lấy hai chuỗi kết nối:
-   - Chuỗi **pooled** (hostname có `-pooler`) dùng cho ứng dụng trên Vercel.
-   - Chuỗi **direct** (không có `-pooler`) dùng để chạy migration.
-3. Cả hai chuỗi đều chứa mật khẩu, không dán vào mã nguồn, không commit.
-
-### 2. Chạy migration lên Neon từ máy local
-
-Mở terminal tại thư mục dự án và truyền biến môi trường cho đúng một lệnh, không ghi vào file `.env`:
-
-macOS, Linux hoặc Git Bash:
-
-```bash
-DATABASE_URL_UNPOOLED="<chuỗi direct của Neon>" npm run db:migrate
-```
-
-Windows PowerShell:
-
-```powershell
-$env:DATABASE_URL_UNPOOLED="<chuỗi direct của Neon>"; npm run db:migrate
-```
-
-Lệnh này chỉ chạy migration, không khởi động app. `drizzle.config.ts` ưu tiên `DATABASE_URL_UNPOOLED` nếu có, nếu không thì dùng `DATABASE_URL`.
-
-### 3. Import repo vào Vercel
-
-1. Đăng nhập https://vercel.com, chọn Add New → Project, import repository GitHub của dự án.
-2. Giữ nguyên cấu hình build mặc định của Next.js.
-3. Chọn region của Vercel gần region Neon vừa tạo (Neon Singapore tương ứng Vercel `sin1`) để giảm độ trễ truy vấn.
-4. Thêm biến môi trường trong Project Settings → Environment Variables cho cả Production và Preview:
-   - `DATABASE_URL`: chuỗi pooled của Neon
-   - `AUTH_SECRET`: chuỗi ngẫu nhiên mới, tạo bằng `openssl rand -base64 32`
-   - `GEMINI_API_KEY`: key Gemini
-   - `GEMINI_MODEL`: tên model, ví dụ `gemini-3.8-flash`
-   Không cần đặt `DATABASE_URL_UNPOOLED` trên Vercel vì app không chạy migration khi khởi động.
-
-### 4. Deploy và kiểm tra
-
-1. Bấm Deploy và chờ build xong.
-2. Mở domain của Vercel, đăng ký một tài khoản, tạo deck và thẻ, học thử một lượt.
-3. Thử tạo thẻ bằng AI, export và import lại, đăng xuất rồi đăng nhập lại.
-4. Mở tab ẩn danh, đăng ký tài khoản thứ hai và xác nhận không thấy dữ liệu của tài khoản đầu.
-
-Sau khi deploy, mọi thay đổi trong `.env` cục bộ không ảnh hưởng production; biến môi trường trên Vercel phải được cập nhật riêng.
+Ứng dụng đang chạy trên Vercel + Neon. Khi dùng Neon, đặt `DATABASE_URL` là chuỗi pooled cho ứng dụng, và chạy `npm run db:migrate` với chuỗi direct trong `DATABASE_URL_UNPOOLED` (truyền cho đúng một lệnh, không ghi vào `.env`).
 
 ## Bảo mật
 
