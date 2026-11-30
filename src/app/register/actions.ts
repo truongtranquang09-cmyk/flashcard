@@ -11,9 +11,13 @@ import { createSession } from "@/lib/auth/session";
 import { isValidEmail, isValidPassword } from "@/lib/auth/validation";
 import { isUniqueViolation } from "@/lib/db-errors";
 import { normalizeEmail } from "@/lib/email";
+import { REGISTER_MAX_ATTEMPTS, REGISTER_WINDOW_SECONDS } from "@/lib/limits";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 const DUPLICATE_EMAIL_ERROR = "Email này đã được đăng ký.";
 const REGISTER_ERROR = "Không tạo được tài khoản. Hãy thử lại.";
+const REGISTER_RATE_LIMIT_ERROR =
+  "Bạn đã đăng ký quá nhiều lần. Hãy thử lại sau ít phút.";
 
 export async function register(formData: FormData): Promise<ActionResult> {
   const email = normalizeEmail(String(formData.get("email") ?? ""));
@@ -29,6 +33,16 @@ export async function register(formData: FormData): Promise<ActionResult> {
   let userId: string;
 
   try {
+    const ip = (await getClientIp()).slice(0, 100);
+    const rateLimit = await checkRateLimit(
+      `register:${ip}`,
+      REGISTER_MAX_ATTEMPTS,
+      REGISTER_WINDOW_SECONDS,
+    );
+    if (!rateLimit.allowed) {
+      return { ok: false, error: REGISTER_RATE_LIMIT_ERROR };
+    }
+
     const [existing] = await db
       .select({ id: users.id })
       .from(users)

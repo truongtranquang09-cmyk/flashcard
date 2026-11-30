@@ -44,7 +44,7 @@ export default function ImportExportPage() {
         <h2 className="text-lg font-semibold text-slate-800">Import</h2>
         <p className="text-sm text-slate-500">
           Mỗi deck trong file sẽ được thêm thành một deck mới. Mỗi file tối đa
-          5MB, tổng tối đa 20MB.
+          2MB, tổng tối đa 3MB.
         </p>
         <p className="text-sm text-slate-500">
           Có thể chọn nhiều file cùng lúc. Nếu tải ZIP, hãy giải nén rồi chọn

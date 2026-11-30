@@ -13,10 +13,25 @@ import { cards, decks } from "@/db/schema";
 import { requireUserId } from "@/lib/auth/session";
 import { isUniqueViolation } from "@/lib/db-errors";
 import { findDuplicates, normalizeKey } from "@/lib/duplicates";
+import {
+  cardLengthError,
+  deckNameLengthError,
+  IMPORT_MAX_PER_HOUR_PER_USER,
+  MAX_CARDS_PER_USER,
+  MAX_DECKS_PER_USER,
+  MAX_IMPORT_FILE_SIZE_BYTES,
+  MAX_IMPORT_FILE_SIZE_MB,
+  MAX_IMPORT_TOTAL_SIZE_BYTES,
+  MAX_IMPORT_TOTAL_SIZE_MB,
+  RATE_LIMIT_ONE_HOUR_SECONDS,
+} from "@/lib/limits";
+import { countUserCards, countUserDecks } from "@/lib/queries";
+import { checkRateLimit } from "@/lib/rate-limit";
 
-const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
-const MAX_TOTAL_SIZE_BYTES = 20 * 1024 * 1024;
 const MAX_REPORTED_DUPLICATES = 5;
+const IMPORT_RATE_LIMIT_ERROR =
+  "Bạn đã import quá nhiều lần. Hãy thử lại sau ít phút.";
+const IMPORT_ERROR = "Không import được dữ liệu. Hãy thử lại.";
 const EXCEL_COLUMNS = ["front", "reading", "back", "example", "exampleVi"] as const;
 
 type ExcelColumn = (typeof EXCEL_COLUMNS)[number];
@@ -180,20 +195,20 @@ function readSelectedFiles(
       return { ok: false, error: `File "${file.name}" rỗng.` };
     }
 
-    if (file.size > MAX_FILE_SIZE_BYTES) {
+    if (file.size > MAX_IMPORT_FILE_SIZE_BYTES) {
       return {
         ok: false,
-        error: `File "${file.name}" vượt quá 5MB.`,
+        error: `File "${file.name}" vượt quá ${MAX_IMPORT_FILE_SIZE_MB}MB.`,
       };
     }
 
     totalSize += file.size;
   }
 
-  if (totalSize > MAX_TOTAL_SIZE_BYTES) {
+  if (totalSize > MAX_IMPORT_TOTAL_SIZE_BYTES) {
     return {
       ok: false,
-      error: "Tổng dung lượng các file vượt quá 20MB.",
+      error: `Tổng dung lượng các file vượt quá ${MAX_IMPORT_TOTAL_SIZE_MB}MB.`,
     };
   }
 
@@ -213,9 +228,30 @@ function addFileLocation(
   }
 }
 
+async function reserveImportAttempt(
+  userId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const { allowed } = await checkRateLimit(
+      `import:${userId}`,
+      IMPORT_MAX_PER_HOUR_PER_USER,
+      RATE_LIMIT_ONE_HOUR_SECONDS,
+    );
+    return allowed
+      ? { ok: true }
+      : { ok: false, error: IMPORT_RATE_LIMIT_ERROR };
+  } catch {
+    return { ok: false, error: IMPORT_ERROR };
+  }
+}
+
 export async function importData(formData: FormData): Promise<ImportResult> {
   const selection = readSelectedFiles(formData, ".json", "JSON");
   if (!selection.ok) return selection;
+
+  const userId = await requireUserId();
+  const attempt = await reserveImportAttempt(userId);
+  if (!attempt.ok) return attempt;
 
   const importedDecks: ImportedDeck[] = [];
 
@@ -249,7 +285,7 @@ export async function importData(formData: FormData): Promise<ImportResult> {
     importedDecks.push(...result.decks);
   }
 
-  return saveImportedDecks(importedDecks, selection.files.length);
+  return saveImportedDecks(importedDecks, selection.files.length, userId);
 }
 
 function normalizeHeader(value: string): string {
@@ -379,6 +415,10 @@ export async function importExcel(formData: FormData): Promise<ImportResult> {
   const selection = readSelectedFiles(formData, ".xlsx", "Excel (.xlsx)");
   if (!selection.ok) return selection;
 
+  const userId = await requireUserId();
+  const attempt = await reserveImportAttempt(userId);
+  if (!attempt.ok) return attempt;
+
   const importedDecks: ImportedDeck[] = [];
 
   for (const file of selection.files) {
@@ -411,7 +451,7 @@ export async function importExcel(formData: FormData): Promise<ImportResult> {
     importedDecks.push(...result.decks);
   }
 
-  return saveImportedDecks(importedDecks, selection.files.length);
+  return saveImportedDecks(importedDecks, selection.files.length, userId);
 }
 
 function collectDuplicateIssues(
@@ -467,15 +507,47 @@ function duplicateIssuesError(issues: string[]): string {
 async function saveImportedDecks(
   importedDecks: ImportedDeck[],
   fileCount: number,
+  userId: string,
 ): Promise<ImportResult> {
   const cardCount = importedDecks.reduce(
     (total, deck) => total + deck.cards.length,
     0,
   );
 
-  const userId = await requireUserId();
-
   try {
+    for (const deck of importedDecks) {
+      const deckNameError = deckNameLengthError(deck.name);
+      if (deckNameError) {
+        return { ok: false, error: `${deck.location}: ${deckNameError}` };
+      }
+
+      for (const card of deck.cards) {
+        const lengthError = cardLengthError(card);
+        if (lengthError) {
+          return { ok: false, error: `${card.location}: ${lengthError}` };
+        }
+      }
+    }
+
+    const [existingDeckCount, existingCardCount] = await Promise.all([
+      countUserDecks(userId),
+      countUserCards(userId),
+    ]);
+
+    if (existingDeckCount + importedDecks.length > MAX_DECKS_PER_USER) {
+      return {
+        ok: false,
+        error: `Import sẽ vượt giới hạn ${MAX_DECKS_PER_USER} deck của tài khoản.`,
+      };
+    }
+
+    if (existingCardCount + cardCount > MAX_CARDS_PER_USER) {
+      return {
+        ok: false,
+        error: `Import sẽ vượt giới hạn ${MAX_CARDS_PER_USER} thẻ của tài khoản.`,
+      };
+    }
+
     const existingDecks = await db
       .select({ name: decks.name })
       .from(decks)

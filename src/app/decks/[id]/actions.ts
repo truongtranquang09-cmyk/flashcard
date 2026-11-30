@@ -10,7 +10,22 @@ import { requireUserId } from "@/lib/auth/session";
 import { isUniqueViolation } from "@/lib/db-errors";
 import { normalizeKey } from "@/lib/duplicates";
 import { isUuid } from "@/lib/ids";
-import { findOwnedCard, findOwnedDeck } from "@/lib/queries";
+import {
+  AI_MAX_PER_DAY_GLOBAL,
+  AI_MAX_PER_DAY_PER_USER,
+  AI_MAX_PER_HOUR_PER_USER,
+  cardLengthError,
+  MAX_CARDS_PER_USER,
+  RATE_LIMIT_ONE_DAY_SECONDS,
+  RATE_LIMIT_ONE_HOUR_SECONDS,
+} from "@/lib/limits";
+import { countUserCards, findOwnedCard, findOwnedDeck } from "@/lib/queries";
+import { checkRateLimit } from "@/lib/rate-limit";
+
+const AI_RATE_LIMIT_ERROR =
+  "Bạn đã dùng hết lượt tạo thẻ bằng AI. Hãy thử lại sau ít phút.";
+const AI_GLOBAL_RATE_LIMIT_ERROR =
+  "Hệ thống đã dùng hết lượt tạo thẻ bằng AI miễn phí. Hãy thử lại sau.";
 
 export type GenerateCardActionResult =
   | { ok: true; card: GeneratedCard }
@@ -19,7 +34,32 @@ export type GenerateCardActionResult =
 export async function generateCardFromWord(
   word: string,
 ): Promise<GenerateCardActionResult> {
+  const userId = await requireUserId();
+
   try {
+    const hourly = await checkRateLimit(
+      `ai:user:${userId}:hour`,
+      AI_MAX_PER_HOUR_PER_USER,
+      RATE_LIMIT_ONE_HOUR_SECONDS,
+    );
+    if (!hourly.allowed) return { ok: false, error: AI_RATE_LIMIT_ERROR };
+
+    const daily = await checkRateLimit(
+      `ai:user:${userId}:day`,
+      AI_MAX_PER_DAY_PER_USER,
+      RATE_LIMIT_ONE_DAY_SECONDS,
+    );
+    if (!daily.allowed) return { ok: false, error: AI_RATE_LIMIT_ERROR };
+
+    const global = await checkRateLimit(
+      "ai:global:day",
+      AI_MAX_PER_DAY_GLOBAL,
+      RATE_LIMIT_ONE_DAY_SECONDS,
+    );
+    if (!global.allowed) {
+      return { ok: false, error: AI_GLOBAL_RATE_LIMIT_ERROR };
+    }
+
     return await generateCard(word);
   } catch {
     return { ok: false, error: "Không tạo được thẻ bằng AI. Hãy thử lại." };
@@ -60,18 +100,37 @@ async function frontExistsInDeck(
 export async function createCard(formData: FormData): Promise<ActionResult> {
   const deckId = String(formData.get("deckId") ?? "");
   const front = readText(formData, "front");
+  const reading = readOptionalText(formData, "reading");
   const back = readText(formData, "back");
+  const example = readOptionalText(formData, "example");
+  const exampleVi = readOptionalText(formData, "exampleVi");
 
   if (!isUuid(deckId)) return { ok: false, error: "Deck không tồn tại." };
   if (!front || !back) {
     return { ok: false, error: "Mặt trước và nghĩa không được để trống." };
   }
 
+  const lengthError = cardLengthError({
+    front,
+    reading,
+    back,
+    example,
+    exampleVi,
+  });
+  if (lengthError) return { ok: false, error: lengthError };
+
   const userId = await requireUserId();
 
   try {
     const deck = await findOwnedDeck(userId, deckId);
     if (!deck) return { ok: false, error: "Deck không tồn tại." };
+
+    if ((await countUserCards(userId)) >= MAX_CARDS_PER_USER) {
+      return {
+        ok: false,
+        error: `Bạn đã đạt giới hạn ${MAX_CARDS_PER_USER} thẻ.`,
+      };
+    }
 
     if (await frontExistsInDeck(deck.id, front)) {
       return { ok: false, error: duplicateFrontError(front) };
@@ -81,9 +140,9 @@ export async function createCard(formData: FormData): Promise<ActionResult> {
       deckId: deck.id,
       front,
       back,
-      reading: readOptionalText(formData, "reading"),
-      example: readOptionalText(formData, "example"),
-      exampleVi: readOptionalText(formData, "exampleVi"),
+      reading,
+      example,
+      exampleVi,
     });
 
     revalidatePath(`/decks/${deck.id}`);
@@ -100,12 +159,24 @@ export async function createCard(formData: FormData): Promise<ActionResult> {
 export async function updateCard(formData: FormData): Promise<ActionResult> {
   const id = String(formData.get("id") ?? "");
   const front = readText(formData, "front");
+  const reading = readOptionalText(formData, "reading");
   const back = readText(formData, "back");
+  const example = readOptionalText(formData, "example");
+  const exampleVi = readOptionalText(formData, "exampleVi");
 
   if (!isUuid(id)) return { ok: false, error: "Thẻ không tồn tại." };
   if (!front || !back) {
     return { ok: false, error: "Mặt trước và nghĩa không được để trống." };
   }
+
+  const lengthError = cardLengthError({
+    front,
+    reading,
+    back,
+    example,
+    exampleVi,
+  });
+  if (lengthError) return { ok: false, error: lengthError };
 
   const userId = await requireUserId();
 
@@ -122,9 +193,9 @@ export async function updateCard(formData: FormData): Promise<ActionResult> {
       .set({
         front,
         back,
-        reading: readOptionalText(formData, "reading"),
-        example: readOptionalText(formData, "example"),
-        exampleVi: readOptionalText(formData, "exampleVi"),
+        reading,
+        example,
+        exampleVi,
       })
       .where(eq(cards.id, existing.id));
 

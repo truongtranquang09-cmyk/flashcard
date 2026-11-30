@@ -7,9 +7,12 @@ import {
   type ImportResult,
 } from "@/app/import-export/actions";
 import { Button, type ButtonVariant } from "@/components/Button";
-
-const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
-const MAX_TOTAL_SIZE_BYTES = 20 * 1024 * 1024;
+import {
+  MAX_IMPORT_FILE_SIZE_BYTES,
+  MAX_IMPORT_FILE_SIZE_MB,
+  MAX_IMPORT_TOTAL_SIZE_BYTES,
+  MAX_IMPORT_TOTAL_SIZE_MB,
+} from "@/lib/limits";
 
 export type ImportFormat = "json" | "excel";
 
@@ -62,15 +65,15 @@ function validateFiles(files: File[], config: FormatConfig): string | null {
 
     if (file.size === 0) return `File "${file.name}" rỗng.`;
 
-    if (file.size > MAX_FILE_SIZE_BYTES) {
-      return `File "${file.name}" vượt quá 5MB.`;
+    if (file.size > MAX_IMPORT_FILE_SIZE_BYTES) {
+      return `File "${file.name}" vượt quá ${MAX_IMPORT_FILE_SIZE_MB}MB.`;
     }
 
     totalSize += file.size;
   }
 
-  if (totalSize > MAX_TOTAL_SIZE_BYTES) {
-    return "Tổng dung lượng các file vượt quá 20MB.";
+  if (totalSize > MAX_IMPORT_TOTAL_SIZE_BYTES) {
+    return `Tổng dung lượng các file vượt quá ${MAX_IMPORT_TOTAL_SIZE_MB}MB.`;
   }
 
   return null;

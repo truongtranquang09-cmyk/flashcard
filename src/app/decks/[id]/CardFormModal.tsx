@@ -9,6 +9,13 @@ import {
 import { Button, buttonClass } from "@/components/Button";
 import { Input, Textarea } from "@/components/Input";
 import { Modal } from "@/components/Modal";
+import {
+  MAX_BACK_LENGTH,
+  MAX_EXAMPLE_LENGTH,
+  MAX_EXAMPLE_VI_LENGTH,
+  MAX_FRONT_LENGTH,
+  MAX_READING_LENGTH,
+} from "@/lib/limits";
 
 type CardValues = {
   id: string;
@@ -110,7 +117,7 @@ export function CardFormModal({ deckId, card }: CardFormModalProps) {
                   value={front}
                   onChange={(event) => setFront(event.target.value)}
                   className="font-jp"
-                  maxLength={100}
+                  maxLength={MAX_FRONT_LENGTH}
                   required
                 />
               </div>
@@ -133,14 +140,14 @@ export function CardFormModal({ deckId, card }: CardFormModalProps) {
               value={reading}
               onChange={(event) => setReading(event.target.value)}
               className="font-jp"
-              maxLength={200}
+              maxLength={MAX_READING_LENGTH}
             />
             <Input
               label="Nghĩa tiếng Việt"
               name="back"
               value={back}
               onChange={(event) => setBack(event.target.value)}
-              maxLength={300}
+              maxLength={MAX_BACK_LENGTH}
               required
             />
             <Textarea
@@ -149,12 +156,14 @@ export function CardFormModal({ deckId, card }: CardFormModalProps) {
               value={example}
               onChange={(event) => setExample(event.target.value)}
               className="font-jp"
+              maxLength={MAX_EXAMPLE_LENGTH}
             />
             <Textarea
               label="Nghĩa câu ví dụ"
               name="exampleVi"
               value={exampleVi}
               onChange={(event) => setExampleVi(event.target.value)}
+              maxLength={MAX_EXAMPLE_VI_LENGTH}
             />
             {error && <p className="text-sm text-rose-600">{error}</p>}
             <div className="flex justify-end gap-2">

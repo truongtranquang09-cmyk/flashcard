@@ -9,7 +9,11 @@ import { requireUserId } from "@/lib/auth/session";
 import { isUniqueViolation } from "@/lib/db-errors";
 import { normalizeKey } from "@/lib/duplicates";
 import { isUuid } from "@/lib/ids";
-import { findOwnedDeck } from "@/lib/queries";
+import {
+  deckNameLengthError,
+  MAX_DECKS_PER_USER,
+} from "@/lib/limits";
+import { countUserDecks, findOwnedDeck } from "@/lib/queries";
 
 function readName(formData: FormData): string {
   const value = formData.get("name");
@@ -42,9 +46,19 @@ export async function createDeck(formData: FormData): Promise<ActionResult> {
   const name = readName(formData);
   if (!name) return { ok: false, error: "Tên deck không được để trống." };
 
+  const lengthError = deckNameLengthError(name);
+  if (lengthError) return { ok: false, error: lengthError };
+
   const userId = await requireUserId();
 
   try {
+    if ((await countUserDecks(userId)) >= MAX_DECKS_PER_USER) {
+      return {
+        ok: false,
+        error: `Bạn đã đạt giới hạn ${MAX_DECKS_PER_USER} deck.`,
+      };
+    }
+
     if (await deckNameExists(userId, name)) {
       return { ok: false, error: duplicateNameError(name) };
     }
@@ -66,6 +80,9 @@ export async function updateDeck(formData: FormData): Promise<ActionResult> {
 
   if (!isUuid(id)) return { ok: false, error: "Deck không tồn tại." };
   if (!name) return { ok: false, error: "Tên deck không được để trống." };
+
+  const lengthError = deckNameLengthError(name);
+  if (lengthError) return { ok: false, error: lengthError };
 
   const userId = await requireUserId();
 

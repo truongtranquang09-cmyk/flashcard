@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, eq } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { cards, decks } from "@/db/schema";
 import { isUuid } from "@/lib/ids";
@@ -42,4 +42,23 @@ export async function findOwnedCard(
     .where(and(eq(cards.id, cardId), eq(decks.userId, userId)));
 
   return card ?? null;
+}
+
+export async function countUserDecks(userId: string): Promise<number> {
+  const [row] = await db
+    .select({ total: count() })
+    .from(decks)
+    .where(eq(decks.userId, userId));
+
+  return row?.total ?? 0;
+}
+
+export async function countUserCards(userId: string): Promise<number> {
+  const [row] = await db
+    .select({ total: count() })
+    .from(cards)
+    .innerJoin(decks, eq(cards.deckId, decks.id))
+    .where(eq(decks.userId, userId));
+
+  return row?.total ?? 0;
 }
