@@ -1,18 +1,29 @@
 import "server-only";
 
+import {
+  classifyFailure,
+  parseModelChain,
+  type GeminiFailure,
+} from "@/lib/gemini-models";
+
 const GEMINI_BASE_URL =
   "https://generativelanguage.googleapis.com/v1beta/models";
-const DEFAULT_MODEL = "gemini-3.8-flash";
-const TIMEOUT_MS = 20_000;
 const MAX_WORD_LENGTH = 100;
-const SERVER_RETRY_DELAY_MS = 2_000;
+const TOTAL_BUDGET_MS = 25_000;
+const PER_MODEL_TIMEOUT_MS = 12_000;
 
 const SYSTEM_INSTRUCTION = `Bạn là giáo viên tiếng Nhật dạy cho người Việt. Người dùng đưa một từ hoặc cụm từ tiếng Nhật thuộc BẤT KỲ chủ đề nào (đời sống hằng ngày, công việc, học thuật, kính ngữ...). Trả về DUY NHẤT một JSON { "reading": "...", "meaningVi": "...", "example": "...", "exampleVi": "..." }. reading là cách đọc của toàn bộ từ bằng hiragana khi từ có chứa chữ Hán; nếu từ chỉ gồm hiragana hoặc katakana (không có chữ Hán) thì reading PHẢI là chuỗi rỗng ""; meaningVi là nghĩa tiếng Việt ngắn gọn, nếu có nhiều nghĩa thì ghi tối đa 3 nghĩa chính cách nhau bằng dấu chấm phẩy, kèm ghi chú trong ngoặc về loại từ hoặc sắc thái khi cần (ví dụ khiêm nhường ngữ, kính ngữ, suồng sã); example là MỘT câu ví dụ tự nhiên, đơn giản, có dùng đúng từ đó, trong ngữ cảnh phù hợp nhất với từ (đời sống hay công việc đều được, không ép vào công sở); exampleVi là bản dịch tiếng Việt của câu đó.`;
 
-const INVALID_RESPONSE =
-  "AI trả về dữ liệu không hợp lệ. Hãy thử lại.";
+const INVALID_RESPONSE = "AI trả về dữ liệu không hợp lệ. Hãy thử lại.";
 const SERVER_OVERLOADED =
   "Máy chủ AI đang quá tải, hãy thử lại sau ít phút";
+const OUT_OF_FREE_QUOTA = "Hết lượt miễn phí, thử lại sau ít phút.";
+const TIMEOUT_OR_NETWORK =
+  "AI không phản hồi kịp hoặc lỗi mạng. Hãy thử lại sau.";
+const OUT_OF_SLOTS = "Hết lượt AI hôm nay, hãy thử lại sau";
+const CONFIG_KEY_ERROR =
+  "API key Gemini không hợp lệ hoặc không có quyền. Kiểm tra GEMINI_API_KEY.";
+const GENERIC_ERROR = "Không tạo được thẻ, hãy thử lại sau.";
 
 export type GeneratedCard = {
   reading: string;
@@ -25,17 +36,23 @@ export type GenerateCardResult =
   | { ok: true; card: GeneratedCard }
   | { ok: false; error: string };
 
+export type GenerateCardQuota = {
+  acquire: (modelId: string) => Promise<boolean>;
+  onRateLimited: (modelId: string) => Promise<void>;
+};
+
 type RequestResult =
   | { ok: true; card: GeneratedCard }
-  | {
-      ok: false;
-      error: string;
-      retryable: boolean;
-      retryDelayMs?: number;
-    };
+  | { ok: false; failure: GeminiFailure };
+
+const ALLOW_ALL_QUOTA: GenerateCardQuota = {
+  acquire: async () => true,
+  onRateLimited: async () => undefined,
+};
 
 export async function generateCard(
   word: string,
+  quota: GenerateCardQuota = ALLOW_ALL_QUOTA,
 ): Promise<GenerateCardResult> {
   const trimmed = word.trim();
 
@@ -55,26 +72,64 @@ export async function generateCard(
     };
   }
 
-  const model = process.env.GEMINI_MODEL || DEFAULT_MODEL;
-
-  const first = await requestCard(trimmed, model, apiKey);
-  if (first.ok) return first;
-  if (!first.retryable) return { ok: false, error: first.error };
-
-  if (first.retryDelayMs) await delay(first.retryDelayMs);
-
-  const second = await requestCard(trimmed, model, apiKey);
-  if (second.ok) return second;
-  if (second.retryDelayMs) {
-    return { ok: false, error: SERVER_OVERLOADED };
+  const chain = parseModelChain(process.env.GEMINI_MODELS);
+  if (!chain.ok) {
+    return {
+      ok: false,
+      error: `Cấu hình AI chưa hợp lệ: ${chain.error}`,
+    };
   }
-  return { ok: false, error: second.error };
+
+  const deadline = Date.now() + TOTAL_BUDGET_MS;
+  let lastFailure: GeminiFailure | null = null;
+  let attempted = false;
+
+  for (const model of chain.models) {
+    if (Date.now() >= deadline) break;
+
+    const allowed = await quota.acquire(model.id);
+    if (!allowed) continue;
+
+    const timeoutMs = Math.min(
+      PER_MODEL_TIMEOUT_MS,
+      deadline - Date.now(),
+    );
+    if (timeoutMs <= 0) break;
+
+    attempted = true;
+    const result = await requestCard(trimmed, model.id, apiKey, timeoutMs);
+    if (result.ok) return result;
+
+    lastFailure = result.failure;
+    logFailure(model.id, result.failure);
+
+    if (classifyFailure(result.failure) === "stop-config") {
+      return { ok: false, error: CONFIG_KEY_ERROR };
+    }
+
+    if (result.failure.status === 429 || result.failure.status === 503) {
+      await quota.onRateLimited(model.id);
+    }
+  }
+
+  if (!attempted) {
+    return {
+      ok: false,
+      error: Date.now() >= deadline ? TIMEOUT_OR_NETWORK : OUT_OF_SLOTS,
+    };
+  }
+
+  return {
+    ok: false,
+    error: lastFailure ? friendlyError(lastFailure) : GENERIC_ERROR,
+  };
 }
 
 async function requestCard(
   word: string,
   model: string,
   apiKey: string,
+  timeoutMs: number,
 ): Promise<RequestResult> {
   let response: Response;
 
@@ -95,70 +150,67 @@ async function requestCard(
             temperature: 0.3,
           },
         }),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
         cache: "no-store",
       },
     );
-  } catch {
-    return {
-      ok: false,
-      error: "AI không phản hồi kịp (quá 20 giây) hoặc lỗi mạng. Hãy thử lại.",
-      retryable: false,
-    };
+  } catch (error) {
+    return { ok: false, failure: transportFailure(error) };
   }
 
   if (!response.ok) {
-    const info = await describeHttpError(response);
-    return {
-      ok: false,
-      error: info.error,
-      retryable: info.retryDelayMs !== undefined,
-      retryDelayMs: info.retryDelayMs,
-    };
+    return { ok: false, failure: { kind: "http", status: response.status } };
   }
 
   let payload: unknown;
   try {
     payload = await response.json();
-  } catch {
-    return { ok: false, error: INVALID_RESPONSE, retryable: true };
+  } catch (error) {
+    return {
+      ok: false,
+      failure:
+        error instanceof SyntaxError
+          ? { kind: "invalid-response" }
+          : transportFailure(error),
+    };
   }
 
   const text = extractText(payload);
   const parsed = text === null ? null : parseCard(text);
   const card = parsed ? normalizeReading(parsed, word) : null;
 
-  if (!card) return { ok: false, error: INVALID_RESPONSE, retryable: true };
+  if (!card) return { ok: false, failure: { kind: "invalid-response" } };
   return { ok: true, card };
 }
 
-type HttpErrorInfo = { error: string; retryDelayMs?: number };
-
-async function describeHttpError(response: Response): Promise<HttpErrorInfo> {
-  if (response.status === 429) {
-    return { error: "Hết lượt miễn phí, thử lại sau ít phút." };
+function transportFailure(error: unknown): GeminiFailure {
+  if (error instanceof Error && error.name === "TimeoutError") {
+    return { kind: "timeout" };
   }
-
-  if (response.status === 500 || response.status === 503) {
-    return { error: SERVER_OVERLOADED, retryDelayMs: SERVER_RETRY_DELAY_MS };
-  }
-
-  const body = await response.text().catch(() => "");
-  const modelMissing =
-    response.status === 404 ||
-    /not found|not supported|does not exist/i.test(body);
-
-  if (modelMissing) {
-    return {
-      error: "Model AI không khả dụng, hãy đổi GEMINI_MODEL trong .env.",
-    };
-  }
-
-  return { error: `AI trả lỗi (HTTP ${response.status}). Hãy thử lại sau.` };
+  return { kind: "network" };
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function friendlyError(failure: GeminiFailure): string {
+  if (failure.status === 429) return OUT_OF_FREE_QUOTA;
+  if (failure.status === 500 || failure.status === 503) {
+    return SERVER_OVERLOADED;
+  }
+  if (failure.status === 404) {
+    return "Model AI không khả dụng. Kiểm tra GEMINI_MODELS trong .env.";
+  }
+  if (failure.kind === "timeout" || failure.kind === "network") {
+    return TIMEOUT_OR_NETWORK;
+  }
+  if (failure.kind === "invalid-response") return INVALID_RESPONSE;
+  return GENERIC_ERROR;
+}
+
+function logFailure(modelId: string, failure: GeminiFailure): void {
+  if (failure.status !== undefined) {
+    console.warn(`[gemini] ${modelId} HTTP ${failure.status}`);
+    return;
+  }
+  console.warn(`[gemini] ${modelId} ${failure.kind}`);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

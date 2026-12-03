@@ -50,9 +50,22 @@ Dán kết quả lệnh `node` vào `AUTH_SECRET` trong `.env`, sau đó mở ht
 | `DATABASE_URL_UNPOOLED` | Chuỗi kết nối trực tiếp, chỉ dùng cho migration trên Neon. Để trống ở local |
 | `AUTH_SECRET` | Khóa ký phiên đăng nhập, tạo bằng lệnh `node` ở mục Chạy local |
 | `GEMINI_API_KEY` | Key lấy tại https://aistudio.google.com/apikey, chỉ dùng ở server |
-| `GEMINI_MODEL` | Tên model Gemini, mặc định `gemini-3.8-flash`. Xem danh sách và giá tại https://ai.google.dev/gemini-api/docs/pricing |
+| `GEMINI_MODELS` | Chuỗi model dự phòng dạng `id:rpm:rpd` cách nhau bằng dấu phẩy, tối đa 6 model. Thứ tự trong chuỗi là thứ tự ưu tiên. Danh sách và giá model xem tại https://ai.google.dev/gemini-api/docs/pricing |
 
 Không biến nào trong số này được đọc ở phía client. `GEMINI_API_KEY`, `AUTH_SECRET` và `DATABASE_URL` chỉ tồn tại trong mã chạy trên server.
+
+## Cấu hình model AI
+
+`GEMINI_MODELS` khai báo các model Gemini theo thứ tự ưu tiên, mỗi model ghi dạng `id:rpm:rpd` và cách nhau bằng dấu phẩy:
+
+```
+GEMINI_MODELS=model-1:4:18,model-2:4:18,model-3:13:450
+```
+
+- `id` là mã model lấy từ bảng model và giá tại https://ai.google.dev/gemini-api/docs/pricing.
+- `rpm` và `rpd` là hạn mức request mỗi phút và mỗi ngày của model trong project Google của bạn, dùng cho phần giới hạn lượt gọi AI.
+- Khi một model lỗi, ứng dụng chuyển sang model kế tiếp; lỗi xác thực key (401/403) thì dừng ngay và báo lỗi cấu hình.
+- Một lần tạo thẻ bằng AI có tổng thời gian tối đa 25 giây, mỗi lượt gọi một model tối đa 12 giây.
 
 Ứng dụng đang chạy trên Vercel + Neon. Khi dùng Neon, đặt `DATABASE_URL` là chuỗi pooled cho ứng dụng, và chạy `npm run db:migrate` với chuỗi direct trong `DATABASE_URL_UNPOOLED` (truyền cho đúng một lệnh, không ghi vào `.env`).
 

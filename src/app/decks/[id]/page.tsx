@@ -12,6 +12,8 @@ import { cards } from "@/db/schema";
 import { requireUserId } from "@/lib/auth/session";
 import { findOwnedDeck } from "@/lib/queries";
 
+export const maxDuration = 30;
+
 const PAGE_SIZE = 50;
 
 type DeckPageProps = {
