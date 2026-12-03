@@ -4,7 +4,7 @@ Web flashcard học từ vựng tiếng Nhật, tập trung vào kính ngữ và
 
 **Demo:** https://flashcard-swart-omega.vercel.app
 
-Demo chạy trên gói miễn phí nên lần mở đầu có thể chậm vài giây. Hãy đăng ký bằng một email bất kỳ để dùng thử. Hiện chưa có chức năng quên mật khẩu, và không nên dùng mật khẩu bạn đang dùng ở nơi khác.
+Demo chạy trên gói miễn phí nên lần mở đầu có thể chậm vài giây. Nếu bạn được cấp tài khoản demo, hãy đăng nhập bằng thông tin đã nhận. Nếu không, bạn có thể đăng ký bằng một email bất kỳ để dùng thử. Hiện chưa có chức năng quên mật khẩu, và không nên dùng mật khẩu bạn đang dùng ở nơi khác.
 
 ## Tính năng
 
@@ -51,8 +51,32 @@ Dán kết quả lệnh `node` vào `AUTH_SECRET` trong `.env`, sau đó mở ht
 | `AUTH_SECRET` | Khóa ký phiên đăng nhập, tạo bằng lệnh `node` ở mục Chạy local |
 | `GEMINI_API_KEY` | Key lấy tại https://aistudio.google.com/apikey, chỉ dùng ở server |
 | `GEMINI_MODELS` | Chuỗi model dự phòng dạng `id:rpm:rpd` cách nhau bằng dấu phẩy, tối đa 6 model. Thứ tự trong chuỗi là thứ tự ưu tiên. Danh sách và giá model xem tại https://ai.google.dev/gemini-api/docs/pricing |
+| `DEMO_USER_EMAIL` | Email của tài khoản demo. Ứng dụng dùng biến này để nhận diện tài khoản demo khi áp dụng hạn mức AI; script `seed:demo` dùng để tạo tài khoản |
+| `DEMO_USER_PASSWORD` | Mật khẩu của tài khoản demo, chỉ dùng cho script `seed:demo`. Không cần đặt biến này ở môi trường chạy ứng dụng |
 
-Không biến nào trong số này được đọc ở phía client. `GEMINI_API_KEY`, `AUTH_SECRET` và `DATABASE_URL` chỉ tồn tại trong mã chạy trên server.
+Không biến nào trong số này được đọc ở phía client. `GEMINI_API_KEY`, `AUTH_SECRET`, `DATABASE_URL` và `DEMO_USER_PASSWORD` chỉ tồn tại trong mã chạy trên server.
+
+## Tài khoản demo
+
+Tài khoản demo dùng để giới thiệu ứng dụng và được dùng 100% hạn mức AI của từng model, trong khi tài khoản thường chỉ dùng tối đa 70%. Tài khoản này có hai deck mẫu, mỗi deck 12 thẻ, trong đó một phần thẻ đến hạn để học ngay.
+
+Đặt `DEMO_USER_EMAIL` và `DEMO_USER_PASSWORD` trong `.env` ở local, sau đó chạy:
+
+```bash
+npm run seed:demo
+```
+
+Script sẽ tạo tài khoản demo nếu email chưa tồn tại, giữ nguyên mật khẩu nếu tài khoản đã có, sau đó xóa toàn bộ deck của riêng tài khoản demo và tạo lại hai deck mẫu. Dữ liệu của những người dùng khác không bị đụng tới. Có thể chạy lại lệnh này nhiều lần, ví dụ để đưa dữ liệu demo về trạng thái ban đầu.
+
+Khi chạy với cơ sở dữ liệu Neon, truyền biến cho đúng một lệnh thay vì ghi mật khẩu vào file:
+
+```bash
+DATABASE_URL='<chuỗi kết nối Neon>' DEMO_USER_EMAIL='<email demo>' DEMO_USER_PASSWORD='<mật khẩu demo>' npm run seed:demo
+```
+
+Không ghi mật khẩu demo vào README, mã nguồn hay lịch sử Git. Trên Vercel, chỉ cần đặt `DEMO_USER_EMAIL` cho môi trường chạy ứng dụng; `DEMO_USER_PASSWORD` chỉ dùng khi chạy script seed.
+
+Thứ tự triển khai an toàn là chạy migration, chạy seed demo, rồi mới công bố URL công khai. Nếu công bố trước, người khác có thể đăng ký đúng email demo và chiếm tài khoản.
 
 ## Cấu hình model AI
 
@@ -64,8 +88,23 @@ GEMINI_MODELS=model-1:4:18,model-2:4:18,model-3:13:450
 
 - `id` là mã model lấy từ bảng model và giá tại https://ai.google.dev/gemini-api/docs/pricing.
 - `rpm` và `rpd` là hạn mức request mỗi phút và mỗi ngày của model trong project Google của bạn, dùng cho phần giới hạn lượt gọi AI.
+- Chuỗi có tối thiểu 1 và tối đa 6 model. Đổi model chỉ cần sửa biến môi trường, không cần sửa mã nguồn.
 - Khi một model lỗi, ứng dụng chuyển sang model kế tiếp; lỗi xác thực key (401/403) thì dừng ngay và báo lỗi cấu hình.
 - Một lần tạo thẻ bằng AI có tổng thời gian tối đa 25 giây, mỗi lượt gọi một model tối đa 12 giây.
+
+### Chia hạn mức 70/30
+
+Với mỗi model trong `GEMINI_MODELS`, ứng dụng chia hạn mức như sau:
+
+- Tài khoản thường chỉ được dùng tối đa 70% cả `rpm` lẫn `rpd`, làm tròn xuống.
+- Tài khoản demo được dùng 100% hạn mức.
+- 30% còn lại luôn được giữ cho tài khoản demo, nên lưu lượng của người dùng thường không làm cạn phần dành cho demo.
+
+Ứng dụng tự đếm mọi request thật gửi tới Gemini, kể cả request chuyển sang model dự phòng, theo từng model, theo phút và theo ngày Pacific. Ngày được tính theo giờ Pacific vì Google đặt lại hạn mức ngày vào nửa đêm giờ này. Số liệu trong ứng dụng chỉ là ước lượng, không phải số liệu chính thức từ Google. Muốn xem hạn mức thật, vào AI Studio của project đang dùng.
+
+Ngoài hạn mức theo model, mỗi người dùng còn có giới hạn riêng: tài khoản thường 30 lượt/giờ và 100 lượt/ngày, tài khoản demo 40 lượt/giờ và 150 lượt/ngày.
+
+Nên dùng API key và project Google riêng cho production, để hạn mức tính theo project và không bị các lần thử nghiệm ở local dùng mất. Giữ project ở gói miễn phí, không bật billing.
 
 Ứng dụng đang chạy trên Vercel + Neon. Khi dùng Neon, đặt `DATABASE_URL` là chuỗi pooled cho ứng dụng, và chạy `npm run db:migrate` với chuỗi direct trong `DATABASE_URL_UNPOOLED` (truyền cho đúng một lệnh, không ghi vào `.env`).
 
@@ -95,6 +134,7 @@ npm run build
 npm run db:generate
 npm run db:migrate
 npm run db:studio
+npm run seed:demo
 ```
 
 ## Định hướng phát triển

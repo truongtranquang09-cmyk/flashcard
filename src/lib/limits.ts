@@ -19,11 +19,14 @@ export const REGISTER_MAX_ATTEMPTS = 5;
 export const REGISTER_WINDOW_SECONDS = 60 * 60;
 export const AI_MAX_PER_HOUR_PER_USER = 30;
 export const AI_MAX_PER_DAY_PER_USER = 100;
-export const AI_MAX_PER_DAY_GLOBAL = 1000;
+export const DEMO_AI_PER_HOUR = 40;
+export const DEMO_AI_PER_DAY = 150;
+export const AI_NORMAL_SHARE = 0.7;
 export const IMPORT_MAX_PER_HOUR_PER_USER = 10;
 export const RATE_LIMIT_ONE_HOUR_SECONDS = 60 * 60;
 export const RATE_LIMIT_ONE_DAY_SECONDS = 24 * 60 * 60;
 export const RATE_LIMIT_RETENTION_MS = 24 * 60 * 60 * 1000;
+export const GEMINI_QUOTA_RETENTION_MS = 48 * 60 * 60 * 1000;
 
 export type CardTextFields = {
   front: string;

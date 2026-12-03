@@ -94,6 +94,16 @@ export function classifyFailure(failure: GeminiFailure): FailureAction {
   return "next-model";
 }
 
+export function shouldMarkRateLimited(failure: GeminiFailure): boolean {
+  if (failure.kind === "timeout" || failure.kind === "network") return true;
+  if (failure.kind !== "http") return false;
+  return (
+    failure.status === 429 ||
+    failure.status === 500 ||
+    failure.status === 503
+  );
+}
+
 function isPositiveInteger(value: string): boolean {
   return /^\d+$/.test(value) && Number(value) > 0;
 }

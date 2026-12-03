@@ -3,6 +3,7 @@ import {
   classifyFailure,
   MAX_MODEL_CHAIN_LENGTH,
   parseModelChain,
+  shouldMarkRateLimited,
 } from "./gemini-models";
 
 describe("parseModelChain", () => {
@@ -76,5 +77,22 @@ describe("classifyFailure", () => {
     expect(classifyFailure({ kind: "timeout" })).toBe("next-model");
     expect(classifyFailure({ kind: "network" })).toBe("next-model");
     expect(classifyFailure({ kind: "invalid-response" })).toBe("next-model");
+  });
+});
+
+describe("shouldMarkRateLimited", () => {
+  it("đánh dấu cooldown khi hết hạn mức, máy chủ lỗi, timeout hoặc lỗi mạng", () => {
+    for (const status of [429, 500, 503]) {
+      expect(shouldMarkRateLimited({ kind: "http", status })).toBe(true);
+    }
+    expect(shouldMarkRateLimited({ kind: "timeout" })).toBe(true);
+    expect(shouldMarkRateLimited({ kind: "network" })).toBe(true);
+  });
+
+  it("không đánh dấu cooldown với lỗi yêu cầu, không tìm thấy hoặc dữ liệu sai", () => {
+    for (const status of [400, 401, 403, 404]) {
+      expect(shouldMarkRateLimited({ kind: "http", status })).toBe(false);
+    }
+    expect(shouldMarkRateLimited({ kind: "invalid-response" })).toBe(false);
   });
 });

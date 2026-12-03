@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  AI_MAX_PER_DAY_GLOBAL,
   AI_MAX_PER_DAY_PER_USER,
   AI_MAX_PER_HOUR_PER_USER,
+  AI_NORMAL_SHARE,
+  DEMO_AI_PER_DAY,
+  DEMO_AI_PER_HOUR,
   IMPORT_MAX_PER_HOUR_PER_USER,
   LOGIN_MAX_ATTEMPTS,
   LOGIN_WINDOW_SECONDS,
@@ -49,7 +51,9 @@ describe("các hằng số giới hạn", () => {
     expect(REGISTER_WINDOW_SECONDS).toBe(3600);
     expect(AI_MAX_PER_HOUR_PER_USER).toBe(30);
     expect(AI_MAX_PER_DAY_PER_USER).toBe(100);
-    expect(AI_MAX_PER_DAY_GLOBAL).toBe(1000);
+    expect(DEMO_AI_PER_HOUR).toBe(40);
+    expect(DEMO_AI_PER_DAY).toBe(150);
+    expect(AI_NORMAL_SHARE).toBe(0.7);
     expect(IMPORT_MAX_PER_HOUR_PER_USER).toBe(10);
   });
 });

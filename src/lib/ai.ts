@@ -3,6 +3,7 @@ import "server-only";
 import {
   classifyFailure,
   parseModelChain,
+  shouldMarkRateLimited,
   type GeminiFailure,
 } from "@/lib/gemini-models";
 
@@ -107,7 +108,7 @@ export async function generateCard(
       return { ok: false, error: CONFIG_KEY_ERROR };
     }
 
-    if (result.failure.status === 429 || result.failure.status === 503) {
+    if (shouldMarkRateLimited(result.failure)) {
       await quota.onRateLimited(model.id);
     }
   }

@@ -3,18 +3,21 @@
 import { and, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { cards } from "@/db/schema";
+import { cards, users } from "@/db/schema";
 import type { ActionResult } from "@/lib/action-result";
 import { generateCard, type GeneratedCard } from "@/lib/ai";
 import { requireUserId } from "@/lib/auth/session";
 import { isUniqueViolation } from "@/lib/db-errors";
 import { normalizeKey } from "@/lib/duplicates";
+import { normalizeEmail } from "@/lib/email";
+import { createGeminiQuota } from "@/lib/gemini-quota";
 import { isUuid } from "@/lib/ids";
 import {
-  AI_MAX_PER_DAY_GLOBAL,
   AI_MAX_PER_DAY_PER_USER,
   AI_MAX_PER_HOUR_PER_USER,
   cardLengthError,
+  DEMO_AI_PER_DAY,
+  DEMO_AI_PER_HOUR,
   MAX_CARDS_PER_USER,
   RATE_LIMIT_ONE_DAY_SECONDS,
   RATE_LIMIT_ONE_HOUR_SECONDS,
@@ -24,8 +27,6 @@ import { checkRateLimit } from "@/lib/rate-limit";
 
 const AI_RATE_LIMIT_ERROR =
   "Bạn đã dùng hết lượt tạo thẻ bằng AI. Hãy thử lại sau ít phút.";
-const AI_GLOBAL_RATE_LIMIT_ERROR =
-  "Hệ thống đã dùng hết lượt tạo thẻ bằng AI miễn phí. Hãy thử lại sau.";
 
 export type GenerateCardActionResult =
   | { ok: true; card: GeneratedCard }
@@ -37,33 +38,41 @@ export async function generateCardFromWord(
   const userId = await requireUserId();
 
   try {
+    const [user] = await db
+      .select({ email: users.email })
+      .from(users)
+      .where(eq(users.id, userId));
+
+    if (!user) return { ok: false, error: "Không tìm thấy tài khoản." };
+
+    const isDemo = isDemoAccount(user.email);
+    const hourlyLimit = isDemo ? DEMO_AI_PER_HOUR : AI_MAX_PER_HOUR_PER_USER;
+    const dailyLimit = isDemo ? DEMO_AI_PER_DAY : AI_MAX_PER_DAY_PER_USER;
+
     const hourly = await checkRateLimit(
       `ai:user:${userId}:hour`,
-      AI_MAX_PER_HOUR_PER_USER,
+      hourlyLimit,
       RATE_LIMIT_ONE_HOUR_SECONDS,
     );
     if (!hourly.allowed) return { ok: false, error: AI_RATE_LIMIT_ERROR };
 
     const daily = await checkRateLimit(
       `ai:user:${userId}:day`,
-      AI_MAX_PER_DAY_PER_USER,
+      dailyLimit,
       RATE_LIMIT_ONE_DAY_SECONDS,
     );
     if (!daily.allowed) return { ok: false, error: AI_RATE_LIMIT_ERROR };
 
-    const global = await checkRateLimit(
-      "ai:global:day",
-      AI_MAX_PER_DAY_GLOBAL,
-      RATE_LIMIT_ONE_DAY_SECONDS,
-    );
-    if (!global.allowed) {
-      return { ok: false, error: AI_GLOBAL_RATE_LIMIT_ERROR };
-    }
-
-    return await generateCard(word);
+    return await generateCard(word, createGeminiQuota(isDemo));
   } catch {
     return { ok: false, error: "Không tạo được thẻ bằng AI. Hãy thử lại." };
   }
+}
+
+function isDemoAccount(email: string): boolean {
+  const demoEmail = process.env.DEMO_USER_EMAIL;
+  if (!demoEmail?.trim()) return false;
+  return normalizeEmail(email) === normalizeEmail(demoEmail);
 }
 
 function readText(formData: FormData, key: string): string {
