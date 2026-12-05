@@ -3,7 +3,8 @@ import "server-only";
 import { and, eq, like, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { rateLimits } from "@/db/schema";
-import type { GenerateCardQuota } from "@/lib/ai";
+import type { GenerateCardQuota, ModelSlotResult } from "@/lib/ai";
+import { cooldownWindowStartMs } from "@/lib/gemini-cooldown";
 import {
   parseModelChain,
   type GeminiModel,
@@ -18,21 +19,22 @@ const MINUTE_WINDOW_SECONDS = 60;
 export async function reserveModelSlot(
   model: GeminiModel,
   isDemo: boolean,
-): Promise<boolean> {
+): Promise<ModelSlotResult> {
   const nowMs = Date.now();
-  const minuteStart = new Date(windowStartMs(nowMs, MINUTE_WINDOW_SECONDS));
+  const cooldownStart = new Date(cooldownWindowStartMs(nowMs));
 
-  if (await isCoolingDown(model.id, minuteStart)) return false;
+  if (await isCoolingDown(model.id, cooldownStart)) return "cooldown";
 
   const { rpmCap, rpdCap } = modelCaps(model, isDemo);
-  if (rpmCap < 1 || rpdCap < 1) return false;
+  if (rpmCap < 1 || rpdCap < 1) return "exhausted";
 
+  const minuteStart = new Date(windowStartMs(nowMs, MINUTE_WINDOW_SECONDS));
   const minuteAllowed = await incrementWindow(
     `${MODEL_KEY_PREFIX}${model.id}:minute`,
     minuteStart,
     rpmCap,
   );
-  if (!minuteAllowed) return false;
+  if (!minuteAllowed) return "exhausted";
 
   const day = pacificDayKey(nowMs);
   const dayAllowed = await incrementWindow(
@@ -42,17 +44,17 @@ export async function reserveModelSlot(
   );
 
   await cleanupOldModelWindows(nowMs);
-  return dayAllowed;
+  return dayAllowed ? "acquired" : "exhausted";
 }
 
 export async function markRateLimited(modelId: string): Promise<void> {
-  const minuteStart = new Date(windowStartMs(Date.now(), MINUTE_WINDOW_SECONDS));
+  const cooldownStart = new Date(cooldownWindowStartMs(Date.now()));
 
   await db
     .insert(rateLimits)
     .values({
       key: `${MODEL_KEY_PREFIX}${modelId}:cooldown`,
-      windowStart: minuteStart,
+      windowStart: cooldownStart,
       count: 1,
     })
     .onConflictDoNothing({
@@ -71,7 +73,7 @@ export function createGeminiQuota(isDemo: boolean): GenerateCardQuota {
   return {
     acquire: async (modelId) => {
       const model = models.get(modelId);
-      return model ? reserveModelSlot(model, isDemo) : false;
+      return model ? reserveModelSlot(model, isDemo) : "exhausted";
     },
     onRateLimited: async (modelId) => {
       await markRateLimited(modelId);
@@ -81,7 +83,7 @@ export function createGeminiQuota(isDemo: boolean): GenerateCardQuota {
 
 async function isCoolingDown(
   modelId: string,
-  minuteStart: Date,
+  cooldownStart: Date,
 ): Promise<boolean> {
   const [row] = await db
     .select({ key: rateLimits.key })
@@ -89,7 +91,7 @@ async function isCoolingDown(
     .where(
       and(
         eq(rateLimits.key, `${MODEL_KEY_PREFIX}${modelId}:cooldown`),
-        eq(rateLimits.windowStart, minuteStart),
+        eq(rateLimits.windowStart, cooldownStart),
       ),
     )
     .limit(1);

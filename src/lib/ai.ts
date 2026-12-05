@@ -11,7 +11,7 @@ const GEMINI_BASE_URL =
   "https://generativelanguage.googleapis.com/v1beta/models";
 const MAX_WORD_LENGTH = 100;
 const TOTAL_BUDGET_MS = 25_000;
-const PER_MODEL_TIMEOUT_MS = 12_000;
+const PER_MODEL_TIMEOUT_MS = 7_000;
 
 const SYSTEM_INSTRUCTION = `Bạn là giáo viên tiếng Nhật dạy cho người Việt. Người dùng đưa một từ hoặc cụm từ tiếng Nhật thuộc BẤT KỲ chủ đề nào (đời sống hằng ngày, công việc, học thuật, kính ngữ...). Trả về DUY NHẤT một JSON { "reading": "...", "meaningVi": "...", "example": "...", "exampleVi": "..." }. reading là cách đọc của toàn bộ từ bằng hiragana khi từ có chứa chữ Hán; nếu từ chỉ gồm hiragana hoặc katakana (không có chữ Hán) thì reading PHẢI là chuỗi rỗng ""; meaningVi là nghĩa tiếng Việt ngắn gọn, nếu có nhiều nghĩa thì ghi tối đa 3 nghĩa chính cách nhau bằng dấu chấm phẩy, kèm ghi chú trong ngoặc về loại từ hoặc sắc thái khi cần (ví dụ khiêm nhường ngữ, kính ngữ, suồng sã); example là MỘT câu ví dụ tự nhiên, đơn giản, có dùng đúng từ đó, trong ngữ cảnh phù hợp nhất với từ (đời sống hay công việc đều được, không ép vào công sở); exampleVi là bản dịch tiếng Việt của câu đó.`;
 
@@ -22,6 +22,7 @@ const OUT_OF_FREE_QUOTA = "Hết lượt miễn phí, thử lại sau ít phút.
 const TIMEOUT_OR_NETWORK =
   "AI không phản hồi kịp hoặc lỗi mạng. Hãy thử lại sau.";
 const OUT_OF_SLOTS = "Hết lượt AI hôm nay, hãy thử lại sau";
+const AI_BUSY = "AI đang bận, hãy thử lại sau ít phút";
 const CONFIG_KEY_ERROR =
   "API key Gemini không hợp lệ hoặc không có quyền. Kiểm tra GEMINI_API_KEY.";
 const GENERIC_ERROR = "Không tạo được thẻ, hãy thử lại sau.";
@@ -37,8 +38,10 @@ export type GenerateCardResult =
   | { ok: true; card: GeneratedCard }
   | { ok: false; error: string };
 
+export type ModelSlotResult = "acquired" | "cooldown" | "exhausted";
+
 export type GenerateCardQuota = {
-  acquire: (modelId: string) => Promise<boolean>;
+  acquire: (modelId: string) => Promise<ModelSlotResult>;
   onRateLimited: (modelId: string) => Promise<void>;
 };
 
@@ -47,7 +50,7 @@ type RequestResult =
   | { ok: false; failure: GeminiFailure };
 
 const ALLOW_ALL_QUOTA: GenerateCardQuota = {
-  acquire: async () => true,
+  acquire: async () => "acquired",
   onRateLimited: async () => undefined,
 };
 
@@ -84,12 +87,18 @@ export async function generateCard(
   const deadline = Date.now() + TOTAL_BUDGET_MS;
   let lastFailure: GeminiFailure | null = null;
   let attempted = false;
+  let skippedByQuota = false;
+  let skippedByCooldown = false;
 
   for (const model of chain.models) {
     if (Date.now() >= deadline) break;
 
-    const allowed = await quota.acquire(model.id);
-    if (!allowed) continue;
+    const slot = await quota.acquire(model.id);
+    if (slot !== "acquired") {
+      if (slot === "exhausted") skippedByQuota = true;
+      else skippedByCooldown = true;
+      continue;
+    }
 
     const timeoutMs = Math.min(
       PER_MODEL_TIMEOUT_MS,
@@ -98,11 +107,17 @@ export async function generateCard(
     if (timeoutMs <= 0) break;
 
     attempted = true;
+    const startedAt = Date.now();
     const result = await requestCard(trimmed, model.id, apiKey, timeoutMs);
-    if (result.ok) return result;
+    const elapsedMs = Date.now() - startedAt;
+
+    if (result.ok) {
+      logAttempt(model.id, null, elapsedMs);
+      return result;
+    }
 
     lastFailure = result.failure;
-    logFailure(model.id, result.failure);
+    logAttempt(model.id, result.failure, elapsedMs);
 
     if (classifyFailure(result.failure) === "stop-config") {
       return { ok: false, error: CONFIG_KEY_ERROR };
@@ -114,9 +129,13 @@ export async function generateCard(
   }
 
   if (!attempted) {
+    if (Date.now() >= deadline) {
+      return { ok: false, error: TIMEOUT_OR_NETWORK };
+    }
     return {
       ok: false,
-      error: Date.now() >= deadline ? TIMEOUT_OR_NETWORK : OUT_OF_SLOTS,
+      error:
+        skippedByQuota || !skippedByCooldown ? OUT_OF_SLOTS : AI_BUSY,
     };
   }
 
@@ -206,12 +225,24 @@ function friendlyError(failure: GeminiFailure): string {
   return GENERIC_ERROR;
 }
 
-function logFailure(modelId: string, failure: GeminiFailure): void {
-  if (failure.status !== undefined) {
-    console.warn(`[gemini] ${modelId} HTTP ${failure.status}`);
+function logAttempt(
+  modelId: string,
+  failure: GeminiFailure | null,
+  elapsedMs: number,
+): void {
+  const status =
+    failure === null
+      ? "200"
+      : failure.status !== undefined
+        ? String(failure.status)
+        : failure.kind;
+  const line = `[gemini] ${modelId} ${status} ${elapsedMs}ms`;
+
+  if (failure === null) {
+    console.info(line);
     return;
   }
-  console.warn(`[gemini] ${modelId} ${failure.kind}`);
+  console.warn(line);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

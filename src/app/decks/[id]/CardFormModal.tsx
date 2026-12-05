@@ -31,6 +31,24 @@ type CardFormModalProps = {
   card?: CardValues;
 };
 
+const AI_CLIENT_TIMEOUT_MS = 30_000;
+
+function withClientTimeout<T>(promise: Promise<T>): Promise<T | null> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(null), AI_CLIENT_TIMEOUT_MS);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 export function CardFormModal({ deckId, card }: CardFormModalProps) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
@@ -64,18 +82,28 @@ export function CardFormModal({ deckId, card }: CardFormModalProps) {
     }
 
     setAiPending(true);
-    const result = await generateCardFromWord(word);
-    setAiPending(false);
+    try {
+      const result = await withClientTimeout(generateCardFromWord(word));
 
-    if (!result.ok) {
-      setAiError(result.error);
-      return;
+      if (!result) {
+        setAiError("AI phản hồi quá lâu. Hãy thử lại sau.");
+        return;
+      }
+
+      if (!result.ok) {
+        setAiError(result.error);
+        return;
+      }
+
+      setReading(result.card.reading);
+      setBack(result.card.meaningVi);
+      setExample(result.card.example);
+      setExampleVi(result.card.exampleVi);
+    } catch {
+      setAiError("Không tạo được thẻ bằng AI. Hãy thử lại.");
+    } finally {
+      setAiPending(false);
     }
-
-    setReading(result.card.reading);
-    setBack(result.card.meaningVi);
-    setExample(result.card.example);
-    setExampleVi(result.card.exampleVi);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -133,6 +161,11 @@ export function CardFormModal({ deckId, card }: CardFormModalProps) {
                 </Button>
               )}
             </div>
+            {aiPending && (
+              <p className="-mt-2 text-xs text-slate-500">
+                AI đang xử lý, có thể mất tới 25 giây khi AI đang bận.
+              </p>
+            )}
             {aiError && <p className="text-sm text-rose-600">{aiError}</p>}
             <Input
               label="Cách đọc (hiragana)"
